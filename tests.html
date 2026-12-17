@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FileEase Browser Self-Tests</title>
+<link rel="stylesheet" href="css/styles.css">
+<style>
+.test-page{max-width:900px;margin:0 auto;padding:36px 20px}
+.test-list{list-style:none;padding:0;margin:20px 0;display:grid;gap:8px}
+.test-list li{padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface)}
+.test-list .pass{border-left:4px solid var(--success)}
+.test-list .fail{border-left:4px solid var(--danger)}
+.test-summary{font-weight:700}
+#appFrame{position:absolute;width:1px;height:1px;left:-10000px;border:0}
+</style>
+</head>
+<body>
+<main class="test-page">
+  <a class="brand" href="index.html"><span class="brand-mark">F</span><span class="brand-name">File<em>Ease</em></span></a>
+  <h1 style="margin-top:24px">Browser self-tests</h1>
+  <p class="muted">These checks exercise the app routes in a hidden browser frame. Run from a local web server for same-origin access.</p>
+  <p id="summary" class="test-summary" role="status">Running tests…</p>
+  <ul id="results" class="test-list" aria-live="polite"></ul>
+</main>
+<iframe id="appFrame" title="FileEase app under test" src="index.html#/"></iframe>
+<script>
+'use strict';
+const frame = document.getElementById('appFrame');
+const results = document.getElementById('results');
+const summary = document.getElementById('summary');
+let passed = 0;
+let failed = 0;
+function report(name, ok, detail) {
+  const row = document.createElement('li');
+  row.className = ok ? 'pass' : 'fail';
+  row.textContent = (ok ? 'PASS: ' : 'FAIL: ') + name + (detail ? ' — ' + detail : '');
+  results.appendChild(row);
+  if (ok) passed++; else failed++;
+}
+function appDocument() {
+  try { return frame.contentDocument; }
+  catch { throw new Error('App frame is cross-origin. Serve the workspace over localhost to run these tests.'); }
+}
+function waitFor(check, timeout) {
+  const started = Date.now();
+  return new Promise((resolve, reject) => {
+    const poll = () => {
+      try {
+        if (check()) return resolve();
+      } catch (error) { return reject(error); }
+      if (Date.now() - started >= timeout) return reject(new Error('Timed out waiting for app route.'));
+      setTimeout(poll, 50);
+    };
+    poll();
+  });
+}
+async function go(hash, check) {
+  frame.contentWindow.location.hash = hash;
+  await waitFor(() => check(appDocument()), 5000);
+}
+async function run() {
+  try {
+    await new Promise((resolve, reject) => {
+      frame.addEventListener('load', resolve, { once: true });
+      setTimeout(() => reject(new Error('App frame did not load.')), 8000);
+    });
+    await waitFor(() => appDocument().querySelector('#app h1'), 5000);
+    report('Home route renders', /Every File Task/.test(appDocument().querySelector('#app').innerText));
+
+    await go('#/tools', doc => doc.querySelectorAll('#app .tool-card').length === 27);
+    report('Tool directory renders all implemented tools', appDocument().querySelectorAll('#app .tool-card').length === 27,
+      appDocument().querySelectorAll('#app .tool-card').length + ' found');
+
+    await go('#/tools?cat=pdf', doc => doc.querySelectorAll('#app .tool-card').length === 11);
+    report('PDF category filter works', appDocument().querySelectorAll('#app .tool-card').length === 11,
+      appDocument().querySelectorAll('#app .tool-card').length + ' found');
+
+    await go('#/faq', doc => doc.querySelectorAll('#faqList .faq-item').length === 7);
+    report('FAQ route renders questions', appDocument().querySelectorAll('#faqList .faq-item').length === 7);
+
+    await go('#/not-a-route', doc => /could not find/i.test(doc.querySelector('#app').innerText));
+    report('Unknown routes show the not-found page', /could not find/i.test(appDocument().querySelector('#app').innerText));
+  } catch (error) {
+    report('Self-test runner', false, error.message);
+  }
+  summary.textContent = passed + ' passed, ' + failed + ' failed';
+  summary.style.color = failed ? 'var(--danger)' : 'var(--success)';
+  frame.contentWindow.location.hash = '#/';
+}
+run();
+</script>
+</body>
+</html>
